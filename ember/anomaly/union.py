@@ -1,12 +1,14 @@
-"""Label-free score combination and FAR-budgeted operating points.
+"""Label-free score combination, two-antenna coincidence, and FAR-budgeted metrics.
 
-EMBER-U combines detectors without fitted weights: each member score is converted
-to an empirical p-value against a reference set of *held-out* background scores,
-and the union statistic is the minimum p-value over members (a Bonferroni-style
-union; with equal weights every member receives an equal share of the false-alarm
-budget).  Thresholds are set so that at most ``floor(far * N_bg)`` reference
-background bursts are flagged, and Clopper-Pearson intervals quantify the counting
-uncertainty of both the recovery and the false-alarm rate.
+EMBER-U1 combines single-antenna detectors without fitted weights: each member
+score is converted to an empirical p-value against *held-out* out-of-fold
+background scores, and the union statistic is ``-min_m (p_m / w_m)``.
+
+EMBER-U2 requires coincident anomaly evidence across PSP's two orthogonal
+electric-field antenna pairs (``dvac12`` and ``dvac34``) via Fisher's combined
+probability statistic ``T = -ln p_12 - ln p_34`` using smoothed empirical rank
+p-values ``(rank + 0.5) / (N_bg + 1)``, suppressing single-antenna artifacts and
+uncorrelated near-perihelion turbulence without fitting any weights to labels.
 """
 
 from __future__ import annotations
@@ -23,6 +25,19 @@ def empirical_pvalues(reference: np.ndarray, scores: np.ndarray) -> np.ndarray:
     ref = np.sort(np.asarray(reference, dtype=float))
     x = np.asarray(scores, dtype=float)
     return 1.0 - np.searchsorted(ref, x, side="left") / len(ref)
+
+
+def smoothed_empirical_pvalues(reference: np.ndarray, scores: np.ndarray) -> np.ndarray:
+    """Smoothed upper-tail empirical p-values ``(n_ge + 0.5) / (N + 1)``.
+
+    Strictly bounded in ``(0, 1)``, preventing ``-ln(0)`` overflow in Fisher's
+    combination while preserving exact rank order.
+    """
+
+    ref = np.sort(np.asarray(reference, dtype=float))
+    x = np.asarray(scores, dtype=float)
+    n_ge = len(ref) - np.searchsorted(ref, x, side="left")
+    return (n_ge + 0.5) / (len(ref) + 1.0)
 
 
 def min_p_union(
@@ -54,6 +69,54 @@ def min_p_union(
         axis=-1,
     )
     return -p.min(axis=-1)
+
+
+def fisher_coincidence(
+    reference_a: np.ndarray,
+    reference_b: np.ndarray,
+    scores_a: np.ndarray,
+    scores_b: np.ndarray,
+) -> np.ndarray:
+    """Two-antenna Fisher coincidence statistic ``-ln p_a - ln p_b`` (higher = more anomalous).
+
+    Converts scores from antenna pair A (e.g. ``dvac12``) and antenna pair B
+    (e.g. ``dvac34``) into smoothed empirical p-values against their respective
+    out-of-fold background references and sums ``-ln p``.
+    """
+
+    pa = smoothed_empirical_pvalues(reference_a, scores_a)
+    pb = smoothed_empirical_pvalues(reference_b, scores_b)
+    return -(np.log(pa) + np.log(pb))
+
+
+def fit_pca_residual_scores(
+    x_train: np.ndarray,
+    x_query: np.ndarray,
+    *,
+    n_components: int = 30,
+    seed: int = 0,
+    min_std: float = 1e-3,
+    clip: float = 10.0,
+) -> np.ndarray:
+    """Deterministic background-only PCA reconstruction residual anomaly scorer."""
+
+    from sklearn.decomposition import PCA
+    from sklearn.preprocessing import StandardScaler
+
+    x_tr = np.asarray(x_train, dtype=np.float64)
+    x_q = np.asarray(x_query, dtype=np.float64)
+    keep = x_tr.std(axis=0) > min_std
+    if not np.any(keep):
+        return np.zeros(len(x_q), dtype=np.float64)
+
+    scaler = StandardScaler().fit(x_tr[:, keep])
+    z_tr = np.clip(scaler.transform(x_tr[:, keep]), -clip, clip)
+    z_q = np.clip(scaler.transform(x_q[:, keep]), -clip, clip)
+
+    k = min(int(n_components), z_tr.shape[0] - 1, z_tr.shape[1] - 1)
+    pca = PCA(n_components=max(1, k), random_state=seed).fit(z_tr)
+    recon = pca.inverse_transform(pca.transform(z_q))
+    return np.mean((z_q - recon) ** 2, axis=1)
 
 
 def threshold_at_far(background_scores: np.ndarray, far: float) -> float:

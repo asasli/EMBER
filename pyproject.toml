@@ -4,9 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ember"
-version = "0.1.0"
-description = "ML for Core Electron Heating due to Wave Modulation in the Solar Wind"
+version = "1.0.0"
+description = "Background-only anomaly detection of modulated and frequency-dispersed ion acoustic waves in Parker Solar Probe FIELDS burst data"
 readme = "README.md"
+license = {text = "MIT"}
+authors = [
+    {name = "Argyro Sasli", email = "asasli@umn.edu"},
+    {name = "Karish Seebaluck"},
+    {name = "Chris Colpitts"},
+    {name = "Michael W. Coughlin"},
+]
 requires-python = ">=3.10"
 dependencies = [
     "cdflib",

@@ -11,10 +11,20 @@ import urllib.request
 CDAWEB_URL = (
     "https://cdaweb.gsfc.nasa.gov/sp_phys/data/psp/fields/l2/"
     "dfb_dbm_{kind}/{year}/"
-    "psp_fld_l2_dfb_dbm_{kind}_{year}{month}{day}{hour}_v02.cdf"
+    "psp_fld_l2_dfb_dbm_{kind}_{year}{month}{day}{hour}_{version}.cdf"
 )
 
 HOURS = ("00", "06", "12", "18")
+
+# Current CDAWeb Level-2 DBM versions (DVAC is v02; VAC in E7-E21 is v03).
+DEFAULT_VERSIONS: dict[str, str] = {
+    "dvac": "v02",
+    "vac": "v03",
+}
+FALLBACK_VERSIONS: dict[str, tuple[str, ...]] = {
+    "dvac": ("v02", "v03", "v01"),
+    "vac": ("v03", "v02", "v01"),
+}
 
 
 def _coerce_datetime(value: str | datetime | date) -> datetime:
@@ -25,7 +35,19 @@ def _coerce_datetime(value: str | datetime | date) -> datetime:
     return datetime.strptime(value, "%Y-%m-%d")
 
 
-def build_url(kind: str, when: str | datetime | date, hour: str) -> str:
+def _resolve_version(kind: str, version: str | None) -> str:
+    if version is None or version == "auto":
+        return DEFAULT_VERSIONS.get(kind, "v02")
+    return version if version.startswith("v") else f"v{version}"
+
+
+def build_url(
+    kind: str,
+    when: str | datetime | date,
+    hour: str,
+    *,
+    version: str | None = None,
+) -> str:
     """Build the CDAWeb URL for a PSP DBM product."""
 
     when_dt = _coerce_datetime(when)
@@ -35,14 +57,22 @@ def build_url(kind: str, when: str | datetime | date, hour: str) -> str:
         month=when_dt.strftime("%m"),
         day=when_dt.strftime("%d"),
         hour=hour,
+        version=_resolve_version(kind, version),
     )
 
 
-def build_filename(kind: str, when: str | datetime | date, hour: str) -> str:
+def build_filename(
+    kind: str,
+    when: str | datetime | date,
+    hour: str,
+    *,
+    version: str | None = None,
+) -> str:
     """Build the local filename for a PSP DBM product."""
 
     when_dt = _coerce_datetime(when)
-    return f"psp_fld_l2_dfb_dbm_{kind}_{when_dt.strftime('%Y%m%d')}{hour}_v02.cdf"
+    ver = _resolve_version(kind, version)
+    return f"psp_fld_l2_dfb_dbm_{kind}_{when_dt.strftime('%Y%m%d')}{hour}_{ver}.cdf"
 
 
 def date_range(start: str | datetime | date, end: str | datetime | date):
@@ -123,9 +153,15 @@ def download_products(
     all_hours: bool = False,
     start: str | datetime | date | None = None,
     end: str | datetime | date | None = None,
+    version: str = "auto",
     downloader: Callable[[str, str | Path], bool] = download_file,
 ) -> dict[str, int | list[str]]:
-    """Download one or more PSP DBM products and return a summary."""
+    """Download one or more PSP DBM products and return a summary.
+
+    When ``version="auto"`` (default), tries the product's canonical CDAWeb
+    version first (``v02`` for DVAC, ``v03`` for VAC) and falls back across
+    older/newer version tags if the file is not found.
+    """
 
     output_dir = Path(output)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -138,26 +174,45 @@ def download_products(
         end=end,
     )
 
-    summary = {
+    candidate_versions = (
+        FALLBACK_VERSIONS.get(kind, ("v03", "v02", "v01"))
+        if version == "auto"
+        else (_resolve_version(kind, version),)
+    )
+
+    summary: dict[str, int | list[str]] = {
         "downloaded": 0,
         "skipped": 0,
         "failed": 0,
         "paths": [],
     }
     for day, hour_code in plan:
-        url = build_url(kind, day, hour_code)
-        filename = build_filename(kind, day, hour_code)
-        output_path = output_dir / filename
-        if output_path.exists():
+        existing = next(
+            (
+                output_dir / build_filename(kind, day, hour_code, version=ver)
+                for ver in candidate_versions
+                if (
+                    output_dir / build_filename(kind, day, hour_code, version=ver)
+                ).exists()
+            ),
+            None,
+        )
+        if existing is not None:
             summary["skipped"] += 1
-            print(f"  Already exists: {output_path}")
-            summary["paths"].append(str(output_path))
+            print(f"  Already exists: {existing}")
+            summary["paths"].append(str(existing))
             continue
 
-        if downloader(url, output_path):
-            summary["downloaded"] += 1
-            summary["paths"].append(str(output_path))
-        else:
+        ok = False
+        for ver in candidate_versions:
+            url = build_url(kind, day, hour_code, version=ver)
+            output_path = output_dir / build_filename(kind, day, hour_code, version=ver)
+            if downloader(url, output_path):
+                summary["downloaded"] += 1
+                summary["paths"].append(str(output_path))
+                ok = True
+                break
+        if not ok:
             summary["failed"] += 1
 
     return summary

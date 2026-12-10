@@ -5,6 +5,7 @@ import os
 
 import cdflib
 import numpy as np
+import pytest
 
 SCRIPTS_DIR = os.path.join(os.path.dirname(__file__), "..", "scripts")
 
@@ -242,3 +243,75 @@ class TestVacSpectrograms:
 
         npzs = [f for f in os.listdir(output_dir) if f.endswith(".npz")]
         assert len(npzs) == 2
+
+
+def test_log_psd_and_dual_antenna_loader(tmp_path):
+    """Test true log-frequency PSD resampling and dual-antenna CDF loading."""
+    from ember.spectrograms import (
+        compute_log_psd_spectrogram,
+        load_dual_voltage_bursts,
+        resample_log_frequency,
+    )
+
+    fs = 18750.0
+    n_samples = 8192
+    t = np.arange(n_samples) / fs
+    sig12 = np.sin(2 * np.pi * 600.0 * t)
+    sig34 = 0.8 * np.sin(2 * np.pi * 600.0 * t + 0.2)
+
+    f_c, t_b, sp = compute_log_psd_spectrogram(
+        sig12, fs, nperseg=512, noverlap=400, time_bin=2, n_log_bins=64
+    )
+    assert f_c.shape == (64,)
+    assert sp.shape[0] == 64
+    assert sp.shape[1] == len(t_b)
+    peak_hz = float(f_c[np.argmax(np.median(sp, axis=1))])
+    assert 500.0 <= peak_hz <= 720.0
+    diffs = np.diff(np.log10(f_c))
+    np.testing.assert_allclose(diffs, diffs[0], rtol=1e-4)
+
+    cdf_path = str(tmp_path / "test_dual_dvac.cdf")
+    base_tt2000 = cdflib.cdfepoch.compute_tt2000([2021, 8, 9, 0, 0, 0, 0, 0, 0])
+    dt_ns = int(round(1e9 / fs))
+    time_data = np.array(
+        [[base_tt2000 + j * dt_ns for j in range(n_samples)]], dtype=np.int64
+    )
+    cdf = cdflib.cdfwrite.CDF(cdf_path)
+    for var_name, arr in [
+        ("psp_fld_l2_dfb_dbm_dvac12", sig12[None, :]),
+        ("psp_fld_l2_dfb_dbm_dvac34", sig34[None, :]),
+    ]:
+        cdf.write_var(
+            {
+                "Variable": var_name,
+                "Data_Type": 8,
+                "Num_Elements": 1,
+                "Rec_Vary": True,
+                "Dim_Sizes": [n_samples],
+                "Dim_Vary": [True],
+            },
+            var_data=arr,
+        )
+    cdf.write_var(
+        {
+            "Variable": "psp_fld_l2_dfb_dbm_dvac_time_series_TT2000",
+            "Data_Type": 33,
+            "Num_Elements": 1,
+            "Rec_Vary": True,
+            "Dim_Sizes": [n_samples],
+            "Dim_Vary": [True],
+        },
+        var_data=time_data,
+    )
+    cdf.close()
+
+    b12, b34, fs_arr, starts = load_dual_voltage_bursts(cdf_path, kind="dvac")
+    assert b12.shape == (1, n_samples)
+    assert b34.shape == (1, n_samples)
+    assert fs_arr[0] == pytest.approx(fs, rel=1e-3)
+    assert starts[0].startswith("2021-08-09")
+
+    f_lin = np.linspace(10.0, 9000.0, 256)
+    s_lin = np.zeros((256, 10), dtype=np.float32)
+    fc2, sp2 = resample_log_frequency(f_lin, s_lin, n_log_bins=64)
+    assert fc2.shape == (64,) and sp2.shape == (64, 10)

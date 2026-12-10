@@ -18,6 +18,11 @@ def _download_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output", "-o", default="data", help="Output directory (default: data)"
     )
+    parser.add_argument(
+        "--version",
+        default=None,
+        help="CDF version tag (default: v02 for dvac, v03 for vac; or 'auto' to try fallback)",
+    )
 
     single = parser.add_argument_group("single file")
     single.add_argument("--date", type=str, help="Date to download (YYYY-MM-DD)")
@@ -65,6 +70,36 @@ def _spectrogram_parser(kind: str) -> argparse.ArgumentParser:
         choices=["png", "npz", "both"],
         help="Output format (default: both)",
     )
+    parser.add_argument(
+        "--nperseg",
+        type=int,
+        default=1024,
+        help="STFT window length in samples (default: 1024; paper uses 2048)",
+    )
+    parser.add_argument(
+        "--noverlap",
+        type=int,
+        default=None,
+        help="STFT overlap in samples (default: scipy default; paper uses 1844)",
+    )
+    parser.add_argument(
+        "--scaling",
+        default="density",
+        choices=["density", "spectrum"],
+        help="STFT power scaling (default: density = V^2 Hz^-1)",
+    )
+    parser.add_argument(
+        "--log-freq-bins",
+        type=int,
+        default=None,
+        help="Optional number of log-spaced frequency bins (paper uses 256)",
+    )
+    parser.add_argument(
+        "--time-bin",
+        type=int,
+        default=1,
+        help="Average consecutive STFT frames in blocks of this size (paper uses 4)",
+    )
     return parser
 
 
@@ -78,6 +113,7 @@ def main_download() -> None:
         all_hours=args.all_hours,
         start=args.start,
         end=args.end,
+        version=args.version,
     )
     print(
         f"\nDone: {summary['downloaded']} downloaded, "
@@ -92,6 +128,11 @@ def main_spectrograms_dvac() -> None:
         args.output,
         probes=args.probes,
         fmt=args.format,
+        nperseg=args.nperseg,
+        noverlap=args.noverlap,
+        scaling=args.scaling,
+        n_log_bins=args.log_freq_bins,
+        time_bin=args.time_bin,
     )
     print(f"Saved {len(saved)} files")
 
@@ -103,6 +144,11 @@ def main_spectrograms_vac() -> None:
         args.output,
         probes=args.probes,
         fmt=args.format,
+        nperseg=args.nperseg,
+        noverlap=args.noverlap,
+        scaling=args.scaling,
+        n_log_bins=args.log_freq_bins,
+        time_bin=args.time_bin,
     )
     print(f"Saved {len(saved)} files")
 

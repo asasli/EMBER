@@ -1,0 +1,47 @@
+cff-version: 1.2.0
+message: "If you use EMBER or the accompanying PSP FIELDS DBM catalog in your research, please cite the software and the associated paper."
+title: "EMBER: Background-Only Two-Antenna Machine-Learning Detection of Modulated and Frequency-Dispersed Ion Acoustic Waves in Parker Solar Probe FIELDS Burst Data"
+type: software
+version: "1.0.0"
+date-released: "2026-12-10"
+license: MIT
+repository-code: "https://github.com/asasli/EMBER"
+authors:
+  - family-names: "Sasli"
+    given-names: "Argyro"
+    affiliation: "School of Physics and Astronomy, University of Minnesota, Minneapolis, MN, USA"
+    email: "asasli@umn.edu"
+  - family-names: "Seebaluck"
+    given-names: "Karish"
+    affiliation: "School of Physics and Astronomy, University of Minnesota, Minneapolis, MN, USA"
+  - family-names: "Colpitts"
+    given-names: "Chris"
+    affiliation: "School of Physics and Astronomy, University of Minnesota, Minneapolis, MN, USA"
+  - family-names: "Coughlin"
+    given-names: "Michael W."
+    affiliation: "School of Physics and Astronomy, University of Minnesota, Minneapolis, MN, USA"
+keywords:
+  - "Parker Solar Probe"
+  - "ion acoustic waves"
+  - "anomaly detection"
+  - "space physics"
+  - "solar wind"
+  - "machine learning"
+preferred-citation:
+  type: article
+  title: "EMBER: Background-Only Two-Antenna Machine-Learning Detection of Modulated and Frequency-Dispersed Ion Acoustic Waves in Parker Solar Probe FIELDS Burst Data"
+  authors:
+    - family-names: "Sasli"
+      given-names: "Argyro"
+    - family-names: "Seebaluck"
+      given-names: "Karish"
+    - family-names: "Colpitts"
+      given-names: "Chris"
+    - family-names: "Coughlin"
+      given-names: "Michael W."
+  year: 2026
+  journal: "Journal of Geophysical Research: Space Physics"
+  identifiers:
+    - type: other
+      value: "arXiv:2605.00162"
+      description: "Preprint on arXiv"

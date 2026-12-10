@@ -1,24 +1,30 @@
 #!/usr/bin/env python
-"""Reproduce the class-stratified evaluation of the EMBER paper from public data.
+"""Reproduce the class-stratified EMBER-U1 / EMBER-U2 paper benchmark from public data.
 
-The released catalog (catalog/ember_catalog_v1.csv) lists, for every burst,
-its CDF file, burst index, UTC start, sampling rate and label. This script
+The released catalog (``catalog/ember_catalog_v1.csv``) lists, for each of the
+536 publicly matched bursts (across 35 FIELDS DBM CDF files), its CDF file name,
+burst index, UTC start time, sampling rate, and morphological label. This script:
 
-1. downloads the needed FIELDS DBM CDF files from CDAWeb (``--download``) or reads
-   them from ``--data-dir``;
-2. recomputes every spectrogram with one chain (2048-point Hann STFT, 204-sample
-   step, log10 power, frames averaged in groups of four);
-3. extracts the 89-feature v2 bank and the PatchCore patch features;
-4. within each sampling rate that has labeled background, runs the K-fold
-   out-of-fold protocol: the flow (MAF, 3-seed bag), kNN and PCA on the feature
-   bank and PatchCore are fitted on four fifths of the catalog background and
-   score the held-out background and all events of that rate;
-5. combines the flow and PatchCore into EMBER-U (minimum empirical p-value) and
-   prints recovery at 1 %, 2 % and 5 % FAR with Clopper-Pearson intervals.
+1. Downloads any missing FIELDS DBM CDF files from NASA CDAWeb (``--download``)
+   or reads them from ``--data-dir`` (multiple directories may be passed).
+2. Recomputes physical log-frequency PSD spectrograms (2048-point Hann STFT,
+   90% overlap, PSD scaling ``V^2 Hz^-1``, 4x frame averaging, 256 log-spaced
+   frequency bins) for both opposing antenna pairs (``dvac12`` and ``dvac34``).
+3. Extracts the 92-dimensional level-invariant v3 feature bank (80 spectral
+   morphology + narrowband statistics + 12 frequency-detrended persistent-carrier
+   statistics) and frozen ImageNet WideResNet-50 PatchCore patch features.
+4. Within each evaluable sampling-rate class (18.75 kS/s and 150 kS/s), runs the
+   strict K-fold out-of-fold background-only protocol: PCA (30 PCs), kNN (k=10),
+   and PatchCore (k=5) are fitted on 4/5 of labeled background only and score
+   the held-out fold and all class events.
+5. Combines PCA and PatchCore per antenna into EMBER-U1 (minimum empirical
+   p-value) and combines ``dvac12`` and ``dvac34`` via Fisher's method into
+   EMBER-U2. Because every stage is neural-training-free and deterministic,
+   results are bit-reproducible across runs.
 
 Usage:
-    python scripts/run_paper_cv.py --data-dir data/cdf --download
-    python scripts/run_paper_cv.py --data-dir data/cdf --k 5 --seed 42 --out results.npz
+    python scripts/run_paper_cv.py --data-dir data --download
+    python scripts/run_paper_cv.py --data-dir data data_ext --k 5 --seed 42 --out results.npz
 """
 
 from __future__ import annotations
@@ -30,15 +36,26 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy import signal
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import ember.anomaly as ad  # noqa: E402
 from ember.anomaly.crossval import out_of_fold_scores  # noqa: E402
-from ember.anomaly.narrowband import extract_feature_bank_v2_matrix  # noqa: E402
-from ember.anomaly.union import min_p_union, recovery_at_far  # noqa: E402
-from ember.spectrograms import load_voltage_bursts  # noqa: E402
+from ember.anomaly.narrowband import (  # noqa: E402
+    cross_antenna_coherence_statistics,
+    extract_feature_bank_v3_matrix,
+)
+from ember.anomaly.patchcore import score_patch_embeddings  # noqa: E402
+from ember.anomaly.union import (  # noqa: E402
+    fisher_coincidence,
+    fit_pca_residual_scores,
+    min_p_union,
+    recovery_at_far,
+)
+from ember.spectrograms import (  # noqa: E402
+    compute_log_psd_spectrogram,
+    load_dual_voltage_bursts,
+)
 
 CDAWEB = "https://cdaweb.gsfc.nasa.gov/sp_phys/data/psp/fields/l2/dfb_dbm_{kind}/{year}/{name}"
 RATE_NAME = {18750: "18.75 kS/s", 37500: "37.5 kS/s", 150000: "150 kS/s"}
@@ -48,130 +65,147 @@ def kind_of(name: str) -> str:
     return "dvac" if "_dvac_" in name else "vac"
 
 
-def download(names, data_dir: Path) -> None:
-    data_dir.mkdir(parents=True, exist_ok=True)
+def find_cdf(name: str, data_dirs: list[Path]) -> Path | None:
+    for d in data_dirs:
+        p = d / name
+        if p.exists() and p.stat().st_size > 0:
+            return p
+    return None
+
+
+def download_missing(names: set[str], data_dirs: list[Path]) -> None:
+    target_dir = data_dirs[0]
+    target_dir.mkdir(parents=True, exist_ok=True)
     for name in sorted(names):
-        path = data_dir / name
-        if path.exists() and path.stat().st_size > 0:
+        if find_cdf(name, data_dirs) is not None:
             continue
         year = name.split("_")[-2][:4]
         url = CDAWEB.format(kind=kind_of(name), year=year, name=name)
         print(f"downloading {name}", flush=True)
-        urllib.request.urlretrieve(url, path)
+        urllib.request.urlretrieve(url, target_dir / name)
 
 
-def spectrogram(x: np.ndarray, fs: float, time_bin: int) -> np.ndarray:
-    _, _, sxx = signal.spectrogram(
-        x, fs, window="hann", nperseg=2048, noverlap=2048 - 204, scaling="spectrum"
-    )
-    spec = np.log10(np.maximum(sxx[1:], np.finfo(float).tiny)).astype(np.float32)
-    t = (spec.shape[1] // time_bin) * time_bin
-    return spec[:, :t].reshape(spec.shape[0], -1, time_bin).mean(-1)
-
-
-def load_catalog_spectrograms(
-    cat: pd.DataFrame, data_dir: Path, time_bin: int
-) -> list[np.ndarray]:
-    specs: list[np.ndarray | None] = [None] * len(cat)
+def load_catalog_dual_spectrograms(
+    cat: pd.DataFrame,
+    data_dirs: list[Path],
+    *,
+    time_bin: int = 4,
+    n_log_bins: int = 256,
+) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    specs12: list[np.ndarray | None] = [None] * len(cat)
+    specs34: list[np.ndarray | None] = [None] * len(cat)
     for name, rows in cat.groupby("cdf_file"):
-        bursts, times = load_voltage_bursts(
-            data_dir / name, kind=kind_of(name), probes="12"
-        )
+        cdf_path = find_cdf(name, data_dirs)
+        if cdf_path is None:
+            raise FileNotFoundError(
+                f"Missing {name} in {[str(d) for d in data_dirs]}; pass --download to fetch from CDAWeb."
+            )
+        b12, b34, fs_arr, _ = load_dual_voltage_bursts(cdf_path, kind=kind_of(name))
         for i, r in rows.iterrows():
-            tt = times[int(r.burst_index)]
-            fs = 1e9 / float(
-                np.asarray(tt[1] - tt[0], dtype="timedelta64[ns]").astype(np.int64)
+            bi = int(r.burst_index)
+            fs = float(fs_arr[bi])
+            _, _, s12 = compute_log_psd_spectrogram(
+                b12[bi], fs, time_bin=time_bin, n_log_bins=n_log_bins
             )
-            specs[i] = spectrogram(
-                np.asarray(bursts[int(r.burst_index)], float), fs, time_bin
+            _, _, s34 = compute_log_psd_spectrogram(
+                b34[bi], fs, time_bin=time_bin, n_log_bins=n_log_bins
             )
+            specs12[i] = s12
+            specs34[i] = s34
         print(f"  {name}: {len(rows)} catalog bursts", flush=True)
-    return specs
+    return specs12, specs34
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument(
+    parser.add_argument(
         "--catalog",
         default=str(
             Path(__file__).resolve().parents[1] / "catalog/ember_catalog_v1.csv"
         ),
     )
-    p.add_argument(
+    parser.add_argument(
         "--data-dir",
+        nargs="+",
         required=True,
-        help="folder holding (or receiving) the DBM CDF files",
+        help="one or more directories holding (or receiving) the DBM CDF files",
     )
-    p.add_argument(
+    parser.add_argument(
         "--download", action="store_true", help="download missing CDF files from CDAWeb"
     )
-    p.add_argument("--k", type=int, default=5)
-    p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--time-bin", type=int, default=4)
-    p.add_argument(
+    parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--time-bin", type=int, default=4)
+    parser.add_argument("--log-freq-bins", type=int, default=256)
+    parser.add_argument("--pca-components", type=int, default=30)
+    parser.add_argument(
         "--min-background",
         type=int,
         default=100,
         help="skip sampling rates with fewer labeled backgrounds",
     )
-    p.add_argument("--device", default=None)
-    p.add_argument(
+    parser.add_argument("--device", default=None)
+    parser.add_argument(
         "--out",
         default=None,
-        help="optional .npz with the out-of-fold scores per sampling rate",
+        help="optional .npz path to save out-of-fold scores per sampling rate",
     )
-    args = p.parse_args()
+    args = parser.parse_args()
 
-    from sklearn.decomposition import PCA
+    from sklearn.metrics import roc_auc_score
     from sklearn.neighbors import NearestNeighbors
     from sklearn.preprocessing import StandardScaler
-    import torch
 
     cat = pd.read_csv(args.catalog)
     cat = cat[cat.cdf_file.notna() & (cat.cdf_file != "")].reset_index(drop=True)
-    data_dir = Path(args.data_dir)
+    data_dirs = [Path(d) for d in args.data_dir]
     if args.download:
-        download(set(cat.cdf_file), data_dir)
+        download_missing(set(cat.cdf_file), data_dirs)
 
+    n_files = cat["cdf_file"].nunique()
     print(
-        f"{len(cat)} catalog bursts with a public timestamp; recomputing spectrograms …",
+        f"{len(cat)} catalog bursts across {n_files} public CDF files; "
+        "recomputing dual-antenna log-frequency PSD spectrograms …",
         flush=True,
     )
-    specs = load_catalog_spectrograms(cat, data_dir, args.time_bin)
-    feats = extract_feature_bank_v2_matrix(specs)
-    patches = ad.PatchCoreDetector(
-        pool_size=4, knn_k=5, device=args.device
-    )._extract_patch_features(specs)
+    specs12, specs34 = load_catalog_dual_spectrograms(
+        cat, data_dirs, time_bin=args.time_bin, n_log_bins=args.log_freq_bins
+    )
+
+    feats12 = extract_feature_bank_v3_matrix(specs12, level_invariant=True)
+    feats34 = extract_feature_bank_v3_matrix(specs34, level_invariant=True)
+    xant = np.asarray(
+        [cross_antenna_coherence_statistics(a, b) for a, b in zip(specs12, specs34)],
+        dtype=np.float32,
+    )
+
+    pc_det = ad.PatchCoreDetector(pool_size=4, knn_k=5, device=args.device)
+    patches12 = pc_det._extract_patch_features(specs12)
+    patches34 = pc_det._extract_patch_features(specs34)
 
     def fit_and_score(train_idx: np.ndarray) -> dict[str, np.ndarray]:
-        sc = StandardScaler().fit(feats[train_idx])
-        xtr, xall = sc.transform(feats[train_idx]), sc.transform(feats)
-        maf = []
-        for s in range(3):
-            torch.manual_seed(args.seed + s)
-            maf.append(
-                ad.flow_score(
-                    ad.fit_zuko_maf(xtr, epochs=200, device=args.device),
-                    xall,
-                    device=args.device,
-                )
-            )
+        pca12 = fit_pca_residual_scores(
+            feats12[train_idx], feats12, n_components=args.pca_components, seed=0
+        )
+        pca34 = fit_pca_residual_scores(
+            feats34[train_idx], feats34, n_components=args.pca_components, seed=0
+        )
+        pc12 = score_patch_embeddings(patches12[train_idx], patches12, knn_k=5)
+        pc34 = score_patch_embeddings(patches34[train_idx], patches34, knn_k=5)
+
+        keep = feats12[train_idx].std(axis=0) > 1e-3
+        sc = StandardScaler().fit(feats12[train_idx][:, keep])
+        xtr = np.clip(sc.transform(feats12[train_idx][:, keep]), -10.0, 10.0)
+        xall = np.clip(sc.transform(feats12[:, keep]), -10.0, 10.0)
         d, _ = NearestNeighbors(n_neighbors=10).fit(xtr).kneighbors(xall)
-        pca = PCA(n_components=min(30, xtr.shape[1] - 1), random_state=args.seed).fit(
-            xtr
-        )
-        nn = NearestNeighbors(n_neighbors=5).fit(
-            patches[train_idx].reshape(-1, patches.shape[-1])
-        )
-        n, pp, c = patches.shape
-        dp, _ = nn.kneighbors(patches.reshape(n * pp, c))
         return {
-            "MAF": np.mean(maf, axis=0),
-            "kNN": d.mean(1),
-            "PCA": ((xall - pca.inverse_transform(pca.transform(xall))) ** 2).mean(1),
-            "PatchCore": dp.mean(1).reshape(n, pp).max(1),
+            "PCA": pca12,
+            "PatchCore": pc12,
+            "kNN": d.mean(axis=1),
+            "PCA_34": pca34,
+            "PatchCore_34": pc34,
         }
 
     saved = {}
@@ -181,39 +215,71 @@ def main() -> None:
         name = RATE_NAME.get(int(rate), f"{rate} S/s")
         if len(bg) < args.min_background:
             print(
-                f"\n{name}: {len(bg)} labeled backgrounds, {len(ev)} events: no evaluation (too little background)"
+                f"\n{name}: {len(bg)} labeled backgrounds, {len(ev)} events "
+                "(skipped; insufficient labeled background)"
             )
             continue
+
         print(f"\n=== {name}: {len(bg)} backgrounds, {len(ev)} events ===", flush=True)
         oof = out_of_fold_scores(
             fit_and_score, bg, ev, k=args.k, seed=args.seed, verbose=True
         )
         labels = cat.label.to_numpy()[ev]
-        for det in oof.names:
-            r1 = recovery_at_far(oof.background[det], oof.events[det], 0.01)
-            r5 = recovery_at_far(oof.background[det], oof.events[det], 0.05)
-            print(f"  {det:10s} TPR@1% = {r1['tpr']:.3f}   TPR@5% = {r5['tpr']:.3f}")
-        ref = {m: oof.background[m] for m in ("MAF", "PatchCore")}
-        u_bg = min_p_union(ref, ref)
-        u_ev = min_p_union(ref, {m: oof.events[m] for m in ref})
-        for far in (0.01, 0.02, 0.05):
-            r = recovery_at_far(u_bg, u_ev, far, event_labels=labels)
-            per_label = "  ".join(
-                f"L{lab}={r[f'tpr_label{lab}']:.2f}"
+
+        # Single-antenna EMBER-U1 (dvac12) and secondary pair (dvac34)
+        ref12 = {"PCA": oof.background["PCA"], "PatchCore": oof.background["PatchCore"]}
+        u12_bg = min_p_union(ref12, ref12)
+        u12_ev = min_p_union(ref12, {m: oof.events[m] for m in ref12})
+
+        ref34 = {
+            "PCA": oof.background["PCA_34"],
+            "PatchCore": oof.background["PatchCore_34"],
+        }
+        u34_bg = min_p_union(ref34, ref34)
+        u34_ev = min_p_union(
+            ref34,
+            {"PCA": oof.events["PCA_34"], "PatchCore": oof.events["PatchCore_34"]},
+        )
+
+        # Two-antenna Fisher coincidence EMBER-U2
+        u2_bg = fisher_coincidence(u12_bg, u34_bg, u12_bg, u34_bg)
+        u2_ev = fisher_coincidence(u12_bg, u34_bg, u12_ev, u34_ev)
+
+        all_bg = {**oof.background, "EMBER-U1": u12_bg, "EMBER-U2": u2_bg}
+        all_ev = {**oof.events, "EMBER-U1": u12_ev, "EMBER-U2": u2_ev}
+
+        for det in ("EMBER-U2", "EMBER-U1", "PCA", "PatchCore", "kNN"):
+            r1 = recovery_at_far(all_bg[det], all_ev[det], 0.01, event_labels=labels)
+            r5 = recovery_at_far(all_bg[det], all_ev[det], 0.05, event_labels=labels)
+            auc = roc_auc_score(
+                np.concatenate([np.zeros(len(bg)), np.ones(len(ev))]),
+                np.concatenate([all_bg[det], all_ev[det].mean(axis=0)]),
+            )
+            per_lab = "  ".join(
+                f"L{lab}={100 * r1[f'tpr_label{lab}']:5.1f}%"
                 for lab in (1, 2)
-                if f"tpr_label{lab}" in r
+                if f"tpr_label{lab}" in r1
             )
             print(
-                f"  EMBER-U @ {far:.0%}: FP {r['fp']}/{len(u_bg)}  TPR = {r['tpr']:.3f} "
-                f"[{r['tpr_ci'][0]:.2f}, {r['tpr_ci'][1]:.2f}]  {per_label}"
+                f"  {det:10s} | @1%: {100 * r1['tpr']:5.1f}% "
+                f"[{100 * r1['tpr_ci'][0]:4.1f}, {100 * r1['tpr_ci'][1]:5.1f}] "
+                f"({per_lab}) | @5%: {100 * r5['tpr']:5.1f}% | AUC={auc:.3f}"
             )
-        saved[int(rate)] = oof
+
+        print(
+            f"  Cross-antenna prof_corr medians: "
+            f"bg={np.median(xant[bg, 4]):.3f}, "
+            f"L1={np.median(xant[ev[labels == 1], 4]):.3f}, "
+            f"L2={np.median(xant[ev[labels == 2], 4]):.3f}"
+        )
+        saved[int(rate)] = (oof, all_bg, all_ev)
+
     if args.out:
         arrays = {}
-        for rate, oof in saved.items():
-            for det in oof.names:
-                arrays[f"{rate}_bg_{det}"] = oof.background[det]
-                arrays[f"{rate}_ev_{det}"] = oof.events[det]
+        for rate, (oof, all_bg, all_ev) in saved.items():
+            for det in ("EMBER-U2", "EMBER-U1", "PCA", "PatchCore", "kNN"):
+                arrays[f"{rate}_bg_{det}"] = all_bg[det]
+                arrays[f"{rate}_ev_{det}"] = all_ev[det]
             arrays[f"{rate}_bg_ids"] = cat.catalog_id.to_numpy()[oof.background_idx]
             arrays[f"{rate}_ev_ids"] = cat.catalog_id.to_numpy()[oof.event_idx]
         np.savez(args.out, **arrays)

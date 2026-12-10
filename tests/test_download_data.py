@@ -1,13 +1,11 @@
 """Tests for the download_data script."""
 
+import importlib.util
 import os
 from datetime import datetime
 from unittest import mock
 
-
 # Import functions from the script
-import importlib.util
-
 spec = importlib.util.spec_from_file_location(
     "download_data",
     os.path.join(os.path.dirname(__file__), "..", "scripts", "download_data.py"),
@@ -26,14 +24,19 @@ class TestBuildUrl:
             "psp_fld_l2_dfb_dbm_dvac_2020092506_v02.cdf"
         )
 
-    def test_vac_url(self):
+    def test_vac_url_defaults_to_v03(self):
         date = datetime(2021, 8, 8)
         url = download_data.build_url("vac", date, "18")
         assert url == (
             "https://cdaweb.gsfc.nasa.gov/sp_phys/data/psp/fields/l2/"
             "dfb_dbm_vac/2021/"
-            "psp_fld_l2_dfb_dbm_vac_2021080818_v02.cdf"
+            "psp_fld_l2_dfb_dbm_vac_2021080818_v03.cdf"
         )
+
+    def test_explicit_version_override(self):
+        date = datetime(2021, 8, 8)
+        url = download_data.build_url("vac", date, "18", version="v02")
+        assert url.endswith("psp_fld_l2_dfb_dbm_vac_2021080818_v02.cdf")
 
     def test_all_hour_blocks(self):
         date = datetime(2020, 1, 15)
@@ -51,7 +54,7 @@ class TestBuildFilename:
     def test_vac_filename(self):
         date = datetime(2021, 8, 8)
         fname = download_data.build_filename("vac", date, "18")
-        assert fname == "psp_fld_l2_dfb_dbm_vac_2021080818_v02.cdf"
+        assert fname == "psp_fld_l2_dfb_dbm_vac_2021080818_v03.cdf"
 
 
 class TestDateRange:
@@ -88,9 +91,30 @@ class TestDownloadFile:
     def test_handles_http_error(self, tmp_path):
         outpath = str(tmp_path / "test.cdf")
         with mock.patch("urllib.request.urlretrieve", side_effect=Exception("fail")):
-            # Should not raise
             try:
                 download_data.download_file("http://bad-url/test.cdf", outpath)
             except Exception:
                 pass
             assert not os.path.exists(outpath)
+
+    def test_download_products_auto_fallback(self, tmp_path):
+        calls = []
+
+        def fake_dl(url, path):
+            calls.append(url)
+            if "_v02.cdf" in url:
+                path.write_text("ok")
+                return True
+            return False
+
+        summary = download_data.download_products(
+            "vac",
+            output=tmp_path,
+            date="2021-08-08",
+            hour="18",
+            downloader=fake_dl,
+        )
+        assert summary["downloaded"] == 1
+        assert summary["failed"] == 0
+        assert calls[0].endswith("_v03.cdf")
+        assert calls[1].endswith("_v02.cdf")

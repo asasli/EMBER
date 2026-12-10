@@ -2,62 +2,54 @@
 
 **E**lectron heating from **M**odulated **B**urst-mode **E**vent **R**ecognition
 
-An open-source machine-learning pipeline for detecting modulated ion acoustic waves (IAWs) — including triggered IAWs (TIAWs) and frequency-dispersed IAWs (FDIAWs) — in Parker Solar Probe (PSP) FIELDS burst-mode data, and linking them to core-electron heating in the inner heliosphere.
+An open-source, background-only machine-learning pipeline for detecting modulated ion acoustic waves (IAWs), including triggered IAWs (TIAWs) and frequency-dispersed IAWs (FDIAWs), in Parker Solar Probe (PSP) FIELDS Digital Burst Memory (DBM) data, and quantifying their plasma context in the inner heliosphere.
 
-📄 **Paper:** [arXiv:2605.00162](https://arxiv.org/abs/2605.00162) — Sasli et al., 2026
+Paper: [arXiv:2605.00162](https://arxiv.org/abs/2605.00162) — Sasli, Seebaluck, Colpitts, & Coughlin (2026)
 
 ---
 
-
-
 ## Overview
 
-EMBER uses machine learning to study core electron heating mechanisms driven by coupled electromagnetic wave modulation in the solar wind. The project processes data from NASA's Parker Solar Probe (PSP) FIELDS instrument, transforming burst-mode electric field measurements into spectrograms suitable for training ML models to detect coupled waves.
+EMBER converts Level-2 NASA Parker Solar Probe (PSP) FIELDS DBM electric-field voltage bursts into physical **log-frequency power spectral density (PSD)** spectrograms ($\mathrm{V^2\,Hz^{-1}}$) on both opposing antenna pairs (`dvac12` and `dvac34`), extracts a 92-dimensional level-invariant spectral-morphology and persistent-carrier feature bank alongside frozen ImageNet WideResNet-50 patch embeddings (`PatchCore`), and flags wave candidates using **strictly background-only, label-free anomaly detection**:
 
-## Results
+- **EMBER-U1 (single antenna):** minimum empirical $p$-value union of deterministic PCA reconstruction residual (30 PCs on the 92-feature v3 bank) and PatchCore ($4\times4$ patches, $k=5$), calibrated strictly on held-out out-of-fold (OOF) background scores.
+- **EMBER-U2 (two-antenna coincidence):** combines independent single-antenna EMBER-U1 evidence across PSP's orthogonal boom pairs (`dvac12` and `dvac34`) via Fisher's combined probability statistic $T = -\ln p_{12} - \ln p_{34}$, suppressing single-antenna artifacts and uncorrelated near-perihelion turbulence without fitting any weights to labeled events.
 
-EMBER's multi-detector pipeline is evaluated on Parker Solar Probe burst spectrograms
-(497 background, 42 anomalies across two physical classes).
-Detectors are trained on background-only data and calibrated on a held-out background set (100 samples) at a 1 % false-alarm rate.
+Because every stage of EMBER-U1 and EMBER-U2 is neural-training-free and deterministic, paper results are **bit-reproducible** from the public NASA CDAWeb CDF files.
 
-### Detection map
+![EMBER Pipeline](figures/pipeline.png)
 
-The figure below shows which anomalies each detector recovers at the 1 % FAR operating point. Columns are individual anomaly events (blue = Label 1, red = Label 2); rows are detectors ordered by sensitivity. The bar chart shows the number of detectors that flag each event.
+## Benchmark Results
 
-![Detection map](figures/detection_map.png)
+Evaluated on the publicly archived catalog [`catalog/ember_catalog_v1.csv`](catalog/ember_catalog_v1.csv) (536 publicly matched bursts across 35 FIELDS DBM CDF files from PSP Encounters 6, 7, 9, 17, and 21: 494 labeled background bursts and 42 event bursts in Label 1 = modulated/TIAW-like and Label 2 = FDIAW). Because DBM sampling rates (18.75, 37.5, and 150 kS/s) change physical frequency coverage and burst duration by factors of 2–8, evaluation is performed **strictly within each sampling-rate class** under 5-fold out-of-fold background scoring (seed 42; 5-seed averages in parentheses):
 
-The ensemble (EnsEmber) and its zero-extra-FP union with secondary detectors collectively recover the majority of events while keeping the false-alarm budget fixed at 1 FP per 100 held-out background samples.
+| Sampling rate | Background / Events | Detector | TPR @ 1% FAR [95% CI] | L1 / L2 @ 1% | TPR @ 5% FAR | ROC AUC |
+|---|---|---|---|---|---|---|
+| 18.75 kS/s (E9) | 283 / 8 | **EMBER-U2 (2-ant)** | **100.0%** [63.1, 100.0] (5-seed: 100.0 ± 0.0%) | 100% / 100% | **100.0%** | **1.000** |
+| 18.75 kS/s (E9) | 283 / 8 | EMBER-U1 (1-ant) | 92.5% [47.3, 99.7] (5-seed: 91.0 ± 4.1%) | 97% / 60% | 100.0% | 0.999 |
+| 150 kS/s (E7/17/21) | 211 / 18 | **EMBER-U2 (2-ant)** | **76.7%** [52.4, 93.6] (5-seed: 68.2 ± 6.2%) | 80% / 71% | **88.9%** | **0.989** |
+| 150 kS/s (E7/17/21) | 211 / 18 | EMBER-U1 (1-ant) | 65.6% [41.0, 86.7] (5-seed: 64.7 ± 7.2%) | 66% / 66% | 95.6% | 0.987 |
 
-## Data
+- **Perihelion-only zero-confound control (E9, $R < 26\,R_\odot$: 60 bg, 8 ev):** restricting E9 strictly to near-perihelion removes the radial-distance separation between aphelion ($67\,R_\odot$) and perihelion ($16\text{--}21\,R_\odot$) bursts. Single-antenna EMBER-U1 drops to 35% @ 1.7% FAR (AUC 0.965), whereas two-antenna **EMBER-U2 maintains 100.0% recovery (8/8, AUC 1.000)**.
+- **Cross-encounter and cross-rate generalization (LOEO, shared 75–9,000 Hz, 3.5-s physical grid):** training strictly on E17 (150 kS/s) transfers to unseen E9 (18.75 kS/s) with **AUC = 0.991** (100% TPR @ 5% FAR) and to unseen E6/E7 (37.5 kS/s, 16 events) with **PatchCore AUC = 0.950**.
 
-Parker Solar Probe FIELDS DBM (Digital Burst Memory) burst data comes in two forms:
+![Recovery vs FAR](figures/F_tpr_vs_far.png)
 
-- **DVAC**: Differential voltage between two opposing antennas (antenna pairs 1-2 or 3-4). This is the preferred data product as it is already processed into differential form.
-- **VAC**: Single-ended voltages from individual antennas (vac1, vac2, vac3, vac4). VAC data must be converted to differential voltage before use (e.g., `dvac12 = vac1 - vac2`).
+### Per-event detection map
 
-PSP has four antennas mounted at the corners of its heat shield, arranged diagonally — antennas 1 and 2 are opposite each other, as are antennas 3 and 4.
+For each catalog event (column; Label 1 left, Label 2 right) and detector (row), the color gives the out-of-fold labeled-background false-alarm rate at which the event is first flagged (dark = $<1\%$, white = $\ge 10\%$). All seven modulated events missed at 1% FAR by the earlier linear-frequency single-antenna baseline (`#259, #260, #6, #7, #8, #413, #536`) drop to `0%` mean-score FAR under EMBER-U2.
 
-### Data Sources
+![Detection map](figures/F_detection_map.png)
 
-- Berkeley SSL: https://research.ssl.berkeley.edu/data/psp/data/sci/fields/l2/
-- NASA CDAWeb: https://cdaweb.gsfc.nasa.gov/sp_phys/data/psp/fields/l2/
+### Reproducing the paper results
 
-Data is stored in CDF (Common Data Format) files. Each file contains multiple burst datasets, typically with 524,288 samples per burst.
+```bash
+python scripts/run_paper_cv.py --data-dir data --download
+```
 
-## Processing Pipeline
+This downloads the 35 public FIELDS DBM CDF files referenced in `catalog/ember_catalog_v1.csv` from NASA CDAWeb, recomputes every dual-antenna log-frequency PSD spectrogram, extracts the 92-feature v3 bank and WideResNet-50 PatchCore patch features, runs the 5-fold out-of-fold protocol within each evaluable sampling-rate class, and reproduces the EMBER-U1 and EMBER-U2 table above bit-for-bit.
 
-1. Load CDF files using `cdflib`
-2. Extract voltage data (DVAC directly, or compute differential from VAC)
-3. Convert TT2000 timestamps to UTC
-4. Compute spectrograms using FFT (1024-point Hann window)
-5. Apply logarithmic scaling to both frequency and power axes — this is critical for observing coupled wave structures
-6. Label and package spectrograms for ML training
-
-## Scripts
-
-- `scripts/download_data.py` — Download CDF files from NASA CDAWeb for specified dates and data products
-- `scripts/create_spectrograms_dvac.py` — Process DVAC CDF files into spectrograms
-- `scripts/create_spectrograms_vac.py` — Process VAC CDF files into spectrograms (computes differential voltage from single-ended measurements)
+Note on preprint history: version 1 of the preprint (`arXiv:2605.00162v1`) reported 93% recovery from a pooled-rate evaluation calibrated on 100 background bursts; that result is superseded by the strictly stratified, out-of-fold evaluation above.
 
 ## Installation
 
@@ -65,177 +57,109 @@ Data is stored in CDF (Common Data Format) files. Each file contains multiple bu
 pip install -e .
 ```
 
-For development (includes test dependencies):
+For development (testing and linting):
 
 ```bash
 pip install -e .[dev]
 ```
 
-For anomaly-detection work:
+For anomaly detection (PyTorch, torchvision, scikit-learn, PyWavelets, Zuko):
 
 ```bash
 pip install -e .[anomaly]
 ```
 
-### Dependencies
+## Data Sources
 
-- `cdflib` — Reading CDF files
-- `numpy` — Numerical operations
-- `scipy` — Spectrogram computation
-- `matplotlib` — Visualization
-and more!
+EMBER ingests public NASA Parker Solar Probe Level-2 FIELDS DBM burst products:
+
+- **DVAC** (`PSP_FLD_L2_DFB_DBM_DVAC`, DOI `10.48322/6rwq-2e67`, default version `v02`): differential voltage between opposing antennas (`dvac12`, `dvac34`).
+- **VAC** (`PSP_FLD_L2_DFB_DBM_VAC`, DOI `10.48322/qvh5-g747`, default version `v03`): single-ended probe voltages differenced as `dvac12 = vac1 - vac2` and `dvac34 = vac3 - vac4`.
+
+Each 6-hour CDF file contains multiple bursts of 524,288 samples. Data are hosted at NASA CDAWeb (`https://cdaweb.gsfc.nasa.gov/sp_phys/data/psp/fields/l2/`) and Berkeley SSL (`https://research.ssl.berkeley.edu/data/psp/data/sci/fields/l2/`).
 
 ## Package API
 
-### Downloads
-
-```python
-from ember.download import build_url, build_filename, build_download_plan, download_products
-```
-
-### Spectrogram generation
+### 1. Dual-antenna log-frequency PSD spectrograms
 
 ```python
 from ember.spectrograms import (
-    iter_spectrogram_records,
-    create_dvac_spectrograms,
-    create_vac_spectrograms,
-    plot_spectrogram,
+    load_dual_voltage_bursts,
+    compute_log_psd_spectrogram,
+    resample_log_frequency,
 )
+
+b12, b34, fs_arr, starts = load_dual_voltage_bursts("data/psp_fld_l2_dfb_dbm_vac_2021080818_v03.cdf")
+f_hz, t_s, spec12 = compute_log_psd_spectrogram(b12[0], fs_arr[0], nperseg=2048, noverlap=1844, time_bin=4, n_log_bins=256)
+_, _, spec34 = compute_log_psd_spectrogram(b34[0], fs_arr[0], nperseg=2048, noverlap=1844, time_bin=4, n_log_bins=256)
 ```
 
-### Labeled dataset helpers
-
-```python
-from ember.datasets import load_labeled_spectrogram_dataframe
-```
-
-### Anomaly detection
-
-#### Robust deployment pipeline (background-only, production mode)
+### 2. Feature banks, PatchCore, and EMBER-U1 / EMBER-U2
 
 ```python
 import ember.anomaly as ad
 
-# Load a labeled spectrogram DataFrame
-df = ember.load_labeled_spectrogram_dataframe("batchspec.pkl")
+# 92-dim level-invariant v3 feature bank (80 morphology+narrowband + 12 persistent-carrier)
+X12 = ad.extract_feature_bank_v3_matrix(specs12, level_invariant=True)
+X34 = ad.extract_feature_bank_v3_matrix(specs34, level_invariant=True)
 
-# Build the dataset container
-dataset = ad.prepare_anomaly_dataset(df)
+# Cross-antenna coherence diagnostic (index 4 = continuum-detrended profile correlation)
+xant = [ad.cross_antenna_coherence_statistics(a, b) for a, b in zip(specs12, specs34)]
 
-# Run the full background-only pipeline in one call
-results = ad.run_robust_anomaly_pipeline(
-    dataset,
-    target_far=0.01,          # 1% false-alarm budget
-    include_patchcore=True,   # optional: WideResNet-50 patch KNN detector
-    include_vae=True,         # optional: β-VAE ELBO detector
-    output_dir="./results",   # saves CSVs + PNGs automatically
-)
+# Frozen WideResNet-50 PatchCore embeddings + fast exact BLAS GEMM k-NN scoring
+pc = ad.PatchCoreDetector(pool_size=4, knn_k=5)
+P12 = pc._extract_patch_features(specs12)
+scores_pc = ad.score_patch_embeddings(P12[train_idx], P12, knn_k=5)
 
-print(results["results_df"])  # AUC, TPR@FAR summary table
-
-# Score new (unlabelled) spectrograms
-flags = ad.predict(results, new_specs)   # True = anomaly alert
+# Deterministic PCA residual + label-free min-p union + two-antenna Fisher coincidence
+scores_pca = ad.fit_pca_residual_scores(X12[train_idx], X12, n_components=30)
+u1 = ad.min_p_union({"PCA": oof_pca12, "PC": oof_pc12}, {"PCA": scores_pca, "PC": scores_pc})
+u2 = ad.fisher_coincidence(oof_u1_12, oof_u1_34, u1_12, u1_34)
 ```
 
-The pipeline trains entirely on background noise, calibrates a score threshold on
-held-out background (no label leakage), then optimises ensemble weights by
-`scipy.differential_evolution` to maximise TPR at the given FAR budget.
-
-#### Research / LOO-CV workflow
-
-```python
-from ember.anomaly import (
-    build_feature_bank,
-    prepare_anomaly_dataset,
-    run_classical_anomaly_workflow,
-    run_default_case_analysis,
-    summarize_feature_discrimination,
-)
-```
-
-#### Individual components
+### Module overview
 
 | Module | Contents |
 |---|---|
-| `ember.anomaly.features` | Physics features, coupling features, `PhysicsAugmenter` |
-| `ember.anomaly.detectors` | `LocalPatchDetector`, `BandDeviationDetector`, `fit_detector_suite`, `score_detector_suite` |
-| `ember.anomaly.patchcore` | `PatchCoreDetector` — frozen WideResNet-50 patch KNN memory bank |
-| `ember.anomaly.classical` | Mahalanobis / one-class / supervised detector helpers, linear probing |
-| `ember.anomaly.embeddings` | Pretrained-backbone extraction utilities and UMAP projection helpers |
-| `ember.anomaly.ensemble` | Rank, mean, weighted, top-k ensembles; `rank_normalise`; `optimise_ensemble_weights` |
-| `ember.anomaly.evaluation` | Bootstrap metrics, FAR thresholding, detector-combination analysis |
-| `ember.anomaly.neural` | Autoencoder, β-VAE (`SpectrogramVAE`), lightweight flow, contrastive encoder |
-| `ember.anomaly.pipeline` | `run_robust_anomaly_pipeline`, `predict`, and the LOO-CV workflow helpers |
-| `ember.anomaly.plotting` | Publication-quality figures: ROC curves, score distributions, spectrogram grids, detector heatmaps |
-
-### Repo/reporting helpers
-
-```python
-from ember.reporting import (
-    plot_three_class_examples,
-    plot_case_recovery_summary,
-    plot_detection_map,
-    plot_feature_discrimination,
-    save_repo_figures,
-)
-```
+| `ember.download` | CDAWeb downloader (`download_products`, `build_url`, `v02`/`v03`/`auto` version handling) |
+| `ember.spectrograms` | Fast DVAC/VAC loaders, `load_dual_voltage_bursts`, `compute_log_psd_spectrogram`, `resample_log_frequency` |
+| `ember.anomaly.narrowband` | `extract_feature_bank_v2`, `extract_feature_bank_v3`, `persistent_line_statistics`, `cross_antenna_coherence_statistics` |
+| `ember.anomaly.patchcore` | `PatchCoreDetector` (frozen WideResNet-50) and exact BLAS GEMM `score_patch_embeddings` |
+| `ember.anomaly.union` | `min_p_union`, `fisher_coincidence`, `fit_pca_residual_scores`, `threshold_at_far`, `recovery_at_far`, `clopper_pearson` |
+| `ember.anomaly.crossval` | `background_folds`, `out_of_fold_scores`, `OutOfFoldScores` |
+| `ember.anomaly.features` | Base 75-feature spectral-morphology bank and `PhysicsAugmenter` |
+| `ember.anomaly.classical` / `neural` / `detectors` | Additional benchmark detectors (MAF, kNN, IForest, LOF, Mahalanobis, AE, VAE, BandDeviation, LocalPatch) |
+| `ember.anomaly.pipeline` / `ensemble` | Legacy experimental pipeline helpers (superseded by the label-free EMBER-U1/U2 protocol above) |
 
 ## Command-Line Entry Points
 
 ```bash
+# Download DVAC (defaults to v02) or VAC (defaults to v03; --version auto tries fallback)
 ember-download --kind dvac --date 2020-09-25 --hour 06
 ember-download --kind vac --date 2021-08-08 --all-hours
 
-ember-spectrograms-dvac data/psp_fld_l2_dfb_dbm_dvac_2020092506_v02.cdf --output output/dvac/
-ember-spectrograms-vac data/psp_fld_l2_dfb_dbm_vac_2021080818_v02.cdf --output output/vac/
+# Generate log-frequency PSD spectrograms
+ember-spectrograms-dvac data/psp_fld_l2_dfb_dbm_dvac_2020092506_v02.cdf --output output/dvac/ --nperseg 2048 --noverlap 1844 --log-freq-bins 256 --time-bin 4
+ember-spectrograms-vac data/psp_fld_l2_dfb_dbm_vac_2021080818_v03.cdf --output output/vac/ --nperseg 2048 --noverlap 1844 --log-freq-bins 256 --time-bin 4
+
+# Legacy anomaly detection demo
+python scripts/anomaly_api_demo.py path/to/dataset.pkl --quick
 ```
 
-The legacy `scripts/*.py` files still work, but they are now thin wrappers around the packaged `ember` modules.
+## License
 
-### Alternative Usage
-
-```bash
-# Download a single DVAC file (6-hour block starting at 06 UTC)
-python scripts/download_data.py --kind dvac --date 2020-09-25 --hour 06
-
-# Download all 6-hour blocks for a day
-python scripts/download_data.py --kind vac --date 2021-08-08 --all-hours
-
-# Download a date range
-python scripts/download_data.py --kind dvac --start 2020-09-25 --end 2020-09-27
-
-# Generate spectrograms from DVAC data
-python scripts/create_spectrograms_dvac.py data/psp_fld_l2_dfb_dbm_dvac_2020092506_v02.cdf --output output/dvac/
-
-# Generate spectrograms from VAC data
-python scripts/create_spectrograms_vac.py data/psp_fld_l2_dfb_dbm_vac_2021080818_v02.cdf --output output/vac/
-```
-
-```bash
-# Anomaly Detectiion Demo
-python scripts/anomaly_api_demo.py ../batch4log_spec_coupledwaves.pkl --quick
-
-# Full strict anomaly study bundle for paper-style outputs
-python scripts/run_anomaly_paper_study.py ../batch4log_spec_coupledwaves.pkl --output-dir artifacts/batch4_paper_bundle
-```
+MIT License — see [`LICENSE`](LICENSE).
 
 ## Citation
 
-If you use this code or any part of this work, please cite the arXiv paper:
+Machine-readable metadata is provided in [`CITATION.cff`](CITATION.cff). If you use EMBER or the released catalog, please cite:
 
 ```bibtex
 @article{sasli2026ember,
-  title   = {EMBER: Machine-Learning Detection of Modulated Ion Acoustic Waves
-             and Associated Core-Electron Heating in the Solar Wind
-             with Parker Solar Probe},
-  author  = {Sasli, Argyro and Karish Seebaluck and Chris Colpitts and Michael Coughlin},
+  title   = {EMBER: Background-Only Two-Antenna Machine-Learning Detection of Modulated and Frequency-Dispersed Ion Acoustic Waves in Parker Solar Probe FIELDS Burst Data},
+  author  = {Sasli, Argyro and Seebaluck, Karish and Colpitts, Chris and Coughlin, Michael W.},
   journal = {arXiv preprint arXiv:2605.00162},
   year    = {2026},
   url     = {https://arxiv.org/abs/2605.00162}
 }
 ```
-
-Plain-text reference:
-
-> Sasli, A., et al. (2026). *EMBER: Machine-Learning Detection of Modulated Ion Acoustic Waves and Associated Core-Electron Heating in the Solar Wind with Parker Solar Probe.* arXiv:2605.00162.

@@ -13,6 +13,7 @@ _NAME_TO_MODULE = {
     "build_download_plan": "ember.download",
     "build_filename": "ember.download",
     "build_url": "ember.download",
+    "compute_log_psd_spectrogram": "ember.spectrograms",
     "create_dvac_spectrograms": "ember.spectrograms",
     "create_spectrograms": "ember.spectrograms",
     "create_vac_spectrograms": "ember.spectrograms",
@@ -23,6 +24,7 @@ _NAME_TO_MODULE = {
     "iter_spectrogram_records": "ember.spectrograms",
     "load_case_summary": "ember.reporting",
     "load_detection_votes": "ember.reporting",
+    "load_dual_voltage_bursts": "ember.spectrograms",
     "load_labeled_spectrogram_dataframe": "ember.datasets",
     "load_saved_spectrogram": "ember.spectrograms",
     "load_voltage_bursts": "ember.spectrograms",
@@ -32,6 +34,7 @@ _NAME_TO_MODULE = {
     "plot_labeled_projection": "ember.reporting",
     "plot_spectrogram": "ember.spectrograms",
     "plot_three_class_examples": "ember.reporting",
+    "resample_log_frequency": "ember.spectrograms",
     "save_repo_figures": "ember.reporting",
     "spectrogram_from_row": "ember.datasets",
 }

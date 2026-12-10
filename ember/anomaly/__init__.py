@@ -89,6 +89,7 @@ _NAME_TO_MODULE = {
     "make_recon_gate": "ember.anomaly.detectors",
     # ── PatchCore ─────────────────────────────────────────────────────────────
     "PatchCoreDetector": "ember.anomaly.patchcore",
+    "score_patch_embeddings": "ember.anomaly.patchcore",
     # ── β-VAE ─────────────────────────────────────────────────────────────────
     "SpectrogramVAE": "ember.anomaly.neural",
     "train_vae": "ember.anomaly.neural",
@@ -100,12 +101,24 @@ _NAME_TO_MODULE = {
     # ── Production pipeline ───────────────────────────────────────────────────
     "run_robust_anomaly_pipeline": "ember.anomaly.pipeline",
     "predict": "ember.anomaly.pipeline",
-    # ── v2 feature bank, label-free union, out-of-fold protocol (paper revision) ─
+    # ── v2/v3 feature banks, label-free union, two-antenna coincidence, OOF ───
+    "NARROWBAND_FEATURE_NAMES": "ember.anomaly.narrowband",
+    "PERSISTENT_LINE_FEATURE_NAMES": "ember.anomaly.narrowband",
+    "CROSS_ANTENNA_FEATURE_NAMES": "ember.anomaly.narrowband",
+    "LEVEL_DEPENDENT_V2_INDICES": "ember.anomaly.narrowband",
+    "LEVEL_INVARIANT_V2_INDICES": "ember.anomaly.narrowband",
     "narrowband_statistics": "ember.anomaly.narrowband",
+    "persistent_line_statistics": "ember.anomaly.narrowband",
+    "cross_antenna_coherence_statistics": "ember.anomaly.narrowband",
     "extract_feature_bank_v2": "ember.anomaly.narrowband",
     "extract_feature_bank_v2_matrix": "ember.anomaly.narrowband",
+    "extract_feature_bank_v3": "ember.anomaly.narrowband",
+    "extract_feature_bank_v3_matrix": "ember.anomaly.narrowband",
     "empirical_pvalues": "ember.anomaly.union",
+    "smoothed_empirical_pvalues": "ember.anomaly.union",
     "min_p_union": "ember.anomaly.union",
+    "fisher_coincidence": "ember.anomaly.union",
+    "fit_pca_residual_scores": "ember.anomaly.union",
     "threshold_at_far": "ember.anomaly.union",
     "clopper_pearson": "ember.anomaly.union",
     "recovery_at_far": "ember.anomaly.union",
