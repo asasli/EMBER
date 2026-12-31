@@ -130,6 +130,15 @@ u2 = ad.fisher_coincidence(oof_u1_12, oof_u1_34, u1_12, u1_34)
 | `ember.anomaly.features` | Base 75-feature spectral-morphology bank and `PhysicsAugmenter` |
 | `ember.anomaly.classical` / `neural` / `detectors` | Additional benchmark detectors (MAF, kNN, IForest, LOF, Mahalanobis, AE, VAE, BandDeviation, LocalPatch) |
 | `ember.anomaly.pipeline` / `ensemble` | Legacy experimental pipeline helpers (superseded by the label-free EMBER-U1/U2 protocol above) |
+| `ember.mhd` | MHD & Alfvénic plasma diagnostics (`compute_mhd_diagnostics`, `compute_hcs_distance_hr`, `ballistic_launch_longitude`, `summarize_mhd_comparison`, `plot_mhd_context`) |
+
+### Frontside SDO-visible manifest and MHD context
+
+[`catalog/frontside_dbm_manifest.csv`](catalog/frontside_dbm_manifest.csv) indexes 141 near-Sun ($R \le 40\,R_\odot$), frontside SDO-visible ($|\phi_{\mathrm{launch}}| \le 75^\circ$) 6-hour PSP FIELDS DBM blocks (including 55 matched-$R \le 26\,R_\odot$ core blocks across Encounters 7–22) for linking in-situ wave detections to solar-disk observations. Given a burst-level CSV containing EMBER flags and MAG/SPAN-Ai/SQTN columns, `scripts/run_mhd_context.py` reproduces the MHD comparison table and 4-panel figure (`figures/F_mhd_context.png`):
+
+```bash
+python scripts/run_mhd_context.py --input-csv path/to/frontside_ember_bursts.csv --r-max 26 --output-figure figures/F_mhd_context.png
+```
 
 ## Command-Line Entry Points
 
