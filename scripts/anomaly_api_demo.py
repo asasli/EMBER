@@ -18,7 +18,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run the EMBER improved anomaly workflow from packaged APIs."
     )
-    parser.add_argument("dataset", type=Path, help="Path to the labeled spectrogram pickle file")
+    parser.add_argument(
+        "dataset", type=Path, help="Path to the labeled spectrogram pickle file"
+    )
     parser.add_argument(
         "--quick",
         action="store_true",
@@ -69,9 +71,9 @@ def main() -> None:
 
     print("\nTop detector summary:")
     print(
-        workflow["results_df"][
-            ["method", "auc", "ap", "tpr_1", "tpr_5"]
-        ].head(10).to_string(index=False)
+        workflow["results_df"][["method", "auc", "ap", "tpr_1", "tpr_5"]]
+        .head(10)
+        .to_string(index=False)
     )
 
     print("\nDetector-combination cases:")
