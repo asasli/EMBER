@@ -121,7 +121,9 @@ def compute_hcs_distance_hr(
     if valid.sum() < 2 * min_run_samples:
         return np.full(n, np.nan, dtype=float)
 
-    t_sec = ts.astype("int64").to_numpy(dtype=float) / 1e9
+    t_sec = (
+        (ts - pd.Timestamp("1970-01-01", tz="UTC")) / pd.Timedelta(seconds=1)
+    ).to_numpy(dtype=float)
     sign = np.where(valid, np.sign(br), 0.0)
 
     # Collapse consecutive identical signs into runs (ignoring NaN/zero gaps)

@@ -70,6 +70,10 @@ def test_compute_hcs_distance_ignores_short_switchbacks():
     # Minute 0 is 59.5 minutes before the midpoint crossing at 59.5 min
     assert dist_hr[0] == pytest.approx(59.5 / 60.0, abs=1e-6)
 
+    # Also verify resolution independence (pandas 3 defaults to microsecond resolution)
+    dist_hr_us = compute_hcs_distance_hr(times.as_unit("us"), br, min_run_samples=15)
+    np.testing.assert_allclose(dist_hr_us, dist_hr, atol=1e-9)
+
 
 def test_ballistic_launch_longitude_transit_and_wrapping():
     dt_hr, lon = ballistic_launch_longitude(
